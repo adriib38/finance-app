@@ -1,4 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useContext } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 import { askBot } from "../../services/AiService";
 import { RegistrosContext } from "../../context/RegistrosContext";
 import "./style.css";
@@ -154,7 +157,11 @@ function BotChat({ onClose, autoFocus = true }) {
               </span>
             )}
             <div className={`bot-bubble bot-bubble--${m.role}`}>
-              <p className="bot-text">{m.text}</p>
+              <div className="bot-text">
+                <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+                  {m.text}
+                </ReactMarkdown>
+              </div>
               {m.role === "bot" && <ConsultasSQL consultas={m.consultas} />}
             </div>
           </div>
