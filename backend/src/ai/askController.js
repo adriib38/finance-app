@@ -1,6 +1,7 @@
 const { getClient, MODEL } = require("./openaiClient");
 const { buildSystemPrompt } = require("./systemPrompt");
 const { runSelect, runInsert } = require("./queryTool");
+const financeService = require("./financeService");
 const logging = require("../utils/logging");
 
 
@@ -55,6 +56,56 @@ const TOOLS = [
       },
     },
   },
+{
+  type: "function",
+  function: {
+    name: "create_financial_chart",
+    description:
+      "Genera un gráfico financiero utilizando datos reales " +
+      "de la base de datos del usuario autenticado. " +
+      "Úsala cuando el usuario solicite un gráfico, " +
+      "una evolución temporal o una distribución visual. " +
+      "El tipo bar_grouped compara ingresos y gastos lado a lado por cada grupo.",
+    parameters: {
+      type: "object",
+      properties: {
+        chartType: {
+          type: "string",
+          description: "Usa bar_grouped para comparar ingresos y gastos por grupo.",
+          enum: ["line", "bar", "bar_grouped", "pie"]
+        },
+        title: {
+          type: "string"
+        },
+        metric: {
+          type: "string",
+          enum: ["ingresos", "gastos", "balance"]
+        },
+        groupBy: {
+          type: "string",
+          enum: ["mes", "categoria", "ano"]
+        },
+        startDate: {
+          type: "string",
+          description: "Fecha inicial YYYY-MM-DD"
+        },
+        endDate: {
+          type: "string",
+          description: "Fecha final YYYY-MM-DD"
+        }
+      },
+      required: [
+        "chartType",
+        "title",
+        "metric",
+        "groupBy",
+        "startDate",
+        "endDate"
+      ],
+      additionalProperties: false
+    }
+  }
+}
 ];
 
 
@@ -126,6 +177,8 @@ async function ask(req, res) {
     { role: "user", content: pregunta },
   ];
   const consultas = [];
+  const components = [];
+  const toolErrors = [];
 
   try {
     let choice;
@@ -181,16 +234,64 @@ async function ask(req, res) {
       }
 
       if (toolCalls.length === 0) break;
+    for (const tc of toolCalls) {
 
-      for (const tc of toolCalls) {
-        messages.push(await ejecutarConsulta(tc, consultas, req.userUuid));
+      if (tc.function.name === "create_financial_chart") {
+
+        try {
+          const args = JSON.parse(tc.function.arguments);
+
+          const chart = await createFinancialChart(args, req.userUuid);
+
+          components.push(chart);
+
+          messages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: JSON.stringify({
+              ok: true,
+              message: "Gráfico generado correctamente",
+              title: chart.title,
+              data: chart.data
+            })
+          });
+
+        } catch (e) {
+          logging.error("Error en create_financial_chart:", e);
+          toolErrors.push(e.message);
+
+          messages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: JSON.stringify({
+              ok: false,
+              error: e.message
+            })
+          });
+
+        }
+
+      } else {
+        messages.push(
+          await ejecutarConsulta(tc, consultas, req.userUuid)
+        );
+
       }
     }
+    }
 
-    const respuesta = (choice.message.content || "").trim();
+    const respuestaModelo = (choice.message.content || "").trim();
+    const respuesta =
+      respuestaModelo ||
+      (components.length > 0
+        ? `He generado el gráfico «${components[components.length - 1].title}».`
+        : toolErrors.length > 0
+        ? `No he podido generar el gráfico: ${toolErrors[toolErrors.length - 1]}`
+        : "(el bot no devolvió texto)");
     return res.status(200).json({
-      respuesta: respuesta || "(el bot no devolvió texto)",
+      respuesta,
       consultas,
+      components,
       finish_reason: choice.finish_reason,
       iteraciones: iteraciones + 1,
       truncado_por_iteraciones: iteraciones >= MAX_ITERATIONS,
@@ -203,4 +304,23 @@ async function ask(req, res) {
   }
 }
 
+async function createFinancialChart(args, userUuid) {
+
+  const data = await financeService.getAggregatedData({
+    metric: args.metric,
+    groupBy: args.groupBy,
+    startDate: args.startDate,
+    endDate: args.endDate,
+    grouped: args.chartType === "bar_grouped",
+    userUuid
+  });
+
+  return {
+    type: "chart",
+    chartType: args.chartType,
+    title: args.title,
+    metric: args.metric,
+    data
+  };
+}
 module.exports = { ask };

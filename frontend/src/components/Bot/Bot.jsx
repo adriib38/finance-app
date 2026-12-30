@@ -6,7 +6,7 @@ import "./style.css";
 function Bot() {
   return (
     <div className="bot-page">
-      <BotChat />
+      <BotChat variant="page" />
     </div>
   );
 }
