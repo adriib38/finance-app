@@ -1,9 +1,16 @@
 import { useState, useRef, useEffect, useCallback, useContext } from "react";
+import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
+import { ResponsiveContainer } from "recharts";
 import { askBot } from "../../services/AiService";
 import { RegistrosContext } from "../../context/RegistrosContext";
+import FinancialBarChart from "./charts/FinancialBarChart";
+import FinancialGroupedBarChart from "./charts/FinancialGroupedBarChart";
+import FinancialLineChart from "./charts/FinancialLineChart";
+import FinancialPieChart from "./charts/FinancialPieChart";
+import { METRIC_COLORS } from "./charts/chartUtils";
 import "./style.css";
 
 const SUGERENCIAS = [
@@ -15,6 +22,112 @@ const SUGERENCIAS = [
 
 let _id = 0;
 const nextId = () => (_id += 1);
+
+function FinancialChart({ chart }) {
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!expanded) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [expanded]);
+
+  return (
+    <>
+      <FinancialChartDisplay chart={chart} onExpand={() => setExpanded(true)} />
+      {expanded &&
+        createPortal(
+          <div
+            className="bot-chart-modal"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setExpanded(false);
+            }}
+          >
+            <section
+              className="bot-chart-modal__panel"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="bot-chart-modal-title"
+            >
+              <header className="bot-chart-modal__header">
+                <h2 id="bot-chart-modal-title">{chart.title}</h2>
+                <button
+                  type="button"
+                  className="bot-chart-modal__close"
+                  onClick={() => setExpanded(false)}
+                  aria-label="Cerrar gráfico ampliado"
+                  autoFocus
+                >
+                  ×
+                </button>
+              </header>
+              <FinancialChartDisplay chart={chart} expanded />
+            </section>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
+function FinancialChartDisplay({ chart, expanded = false, onExpand }) {
+  const metricColor = METRIC_COLORS[chart.metric] || "#0f766e";
+  const data = Array.isArray(chart.data) ? chart.data : [];
+  const chartData = data.map((item) => ({
+    ...item,
+    value: Number(item.value) || 0,
+    ingresos: Number(item.ingresos) || 0,
+    gastos: Number(item.gastos) || 0,
+  }));
+  const ChartComponent =
+    {
+      pie: FinancialPieChart,
+      bar_grouped: FinancialGroupedBarChart,
+      line: FinancialLineChart,
+      bar: FinancialBarChart,
+    }[chart.chartType] || FinancialBarChart;
+
+  return (
+    <section
+      className={`bot-financial-chart${expanded ? " bot-financial-chart--expanded" : ""}`}
+    >
+      <div className="bot-financial-chart__header">
+        {!expanded && <h3>{chart.title}</h3>}
+        {onExpand && (
+          <button
+            type="button"
+            className="bot-financial-chart__expand"
+            onClick={onExpand}
+            aria-label={`Ampliar gráfico: ${chart.title}`}
+            title="Ampliar gráfico"
+          >
+            ⛶
+          </button>
+        )}
+      </div>
+      {chartData.length === 0 ? (
+        <p>No hay datos para mostrar en este periodo.</p>
+      ) : (
+        <div className="bot-financial-chart__plot">
+          <ResponsiveContainer width="100%" height={expanded ? "100%" : 280}>
+            <ChartComponent data={chartData} metric={chart.metric} color={metricColor} />
+          </ResponsiveContainer>
+        </div>
+      )}
+    </section>
+  );
+}
 
 function ConsultasSQL({ consultas }) {
   const [open, setOpen] = useState(false);
@@ -55,7 +168,8 @@ function ConsultasSQL({ consultas }) {
 
 // Interfaz de chat de Agustín. Se usa tanto en la página dedicada (/bot)
 // como en el widget flotante disponible desde cualquier pestaña.
-function BotChat({ onClose, autoFocus = true }) {
+function BotChat({ onClose, autoFocus = true, variant = "widget" }) {
+  const isPage = variant === "page";
   const [messages, setMessages] = useState([
     {
       id: nextId(),
@@ -97,6 +211,7 @@ function BotChat({ onClose, autoFocus = true }) {
             role: "bot",
             text: data.respuesta || "(sin respuesta)",
             consultas: data.consultas,
+            components: data.components,
           },
         ]);
 
@@ -127,51 +242,69 @@ function BotChat({ onClose, autoFocus = true }) {
   };
 
   return (
-    <div className="bot-window">
-      <header className="bot-header">
-        <span className="bot-avatar" aria-hidden="true">
-          🕵️
-        </span>
-        <div className="bot-header-info">
-          <strong>Agustín</strong>
-          <span className="bot-status">● gpt-4o-mini</span>
-        </div>
-        {onClose && (
-          <button
-            type="button"
-            className="bot-close"
-            onClick={onClose}
-            aria-label="Cerrar chat"
-          >
-            ✕
-          </button>
-        )}
-      </header>
+    <div className={`bot-window${isPage ? " bot-window--page" : ""}`}>
+      {!isPage && (
+        <header className="bot-header">
+          <span className="bot-avatar" aria-hidden="true">
+            🕵️
+          </span>
+          <div className="bot-header-info">
+            <strong>Agustín</strong>
+            <span className="bot-status">● gpt-4o-mini</span>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              className="bot-close"
+              onClick={onClose}
+              aria-label="Cerrar chat"
+            >
+              ✕
+            </button>
+          )}
+        </header>
+      )}
 
       <div className="bot-messages" ref={scrollRef}>
-        {messages.map((m) => (
-          <div key={m.id} className={`bot-row bot-row--${m.role}`}>
-            {m.role !== "user" && (
+        {isPage && messages.length === 1 && !loading && (
+          <div className="bot-page-prompt">
+            <h1>¿Qué quieres saber sobre tus datos?</h1>
+            <p>Pregunta sobre tus gastos, ingresos o cómo evoluciona tu balance.</p>
+          </div>
+        )}
+        {messages
+          .filter((_, index) => !isPage || index > 0)
+          .map((m) => (
+            <div key={m.id} className={`bot-row bot-row--${m.role}`}>
+              {!isPage && m.role !== "user" && (
+                <span className="bot-avatar bot-avatar--sm" aria-hidden="true">
+                  🕵️
+                </span>
+              )}
+              <div className={`bot-bubble bot-bubble--${m.role}`}>
+                <div className="bot-text">
+                  <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+                    {m.text}
+                  </ReactMarkdown>
+                </div>
+                {m.role === "bot" &&
+                  m.components?.map((component, index) =>
+                    component.type === "chart" ? (
+                      <FinancialChart key={`${m.id}-chart-${index}`} chart={component} />
+                    ) : null
+                  )}
+                {m.role === "bot" && <ConsultasSQL consultas={m.consultas} />}
+              </div>
+            </div>
+          ))}
+
+        {loading && (
+          <div className="bot-row bot-row--bot">
+            {!isPage && (
               <span className="bot-avatar bot-avatar--sm" aria-hidden="true">
                 🕵️
               </span>
             )}
-            <div className={`bot-bubble bot-bubble--${m.role}`}>
-              <div className="bot-text">
-                <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
-                  {m.text}
-                </ReactMarkdown>
-              </div>
-              {m.role === "bot" && <ConsultasSQL consultas={m.consultas} />}
-            </div>
-          </div>
-        ))}
-
-        {loading && (
-          <div className="bot-row bot-row--bot">
-            <span className="bot-avatar bot-avatar--sm" aria-hidden="true">
-              🕵️
-            </span>
             <div className="bot-bubble bot-bubble--bot">
               <span className="bot-typing">
                 <i />

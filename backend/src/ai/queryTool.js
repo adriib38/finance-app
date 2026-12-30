@@ -74,9 +74,9 @@ function enforceLimit(sql) {
 }
 
 // Ejecuta una SELECT validada y devuelve las filas (con tope de MAX_ROWS).
-async function runSelect(rawSql) {
+async function runSelect(rawSql, values = []) {
   const sql = enforceLimit(validateQuery(rawSql));
-  const [rows] = await db.query({ sql, timeout: STATEMENT_TIMEOUT_MS });
+  const [rows] = await db.query({ sql, timeout: STATEMENT_TIMEOUT_MS }, values);
   const arr = Array.isArray(rows) ? rows : [rows];
   return {
     sql,
